@@ -384,3 +384,223 @@ ORDER BY LOWER(TRIM(carrier_name)), row_count DESC;
 -- All 11 canonical names match the dominant capitalization in their categories.
 -- Naming is supported by the observed non-legacy frequency distribution;
 -- original generator carrier definitions were not verified.
+
+
+-- ============================================================
+-- Phase 3 - Task 17: Standardize Categorical Values
+-- Table: staging.shipments
+-- Column: shipment_status
+-- ============================================================
+
+-- Objective: Map equivalent current and legacy shipment statuses.
+-- Rules: Normalize case and whitespace, preserve distinct
+-- business meanings and unexpected values, and retain raw data.
+
+
+-- ============================================================
+-- Part 1: Formatting Standardization and Category Profiling
+-- ============================================================
+
+
+WITH shipment_status_formatting AS (
+    SELECT
+        shipment_id,
+        shipment_status AS original_shipment_status,
+        LOWER(TRIM(shipment_status)) AS formatted_shipment_status
+    FROM staging.shipments
+)
+
+SELECT
+    COUNT (*) AS row_count,
+    formatted_shipment_status
+FROM shipment_status_formatting
+GROUP BY formatted_shipment_status
+ORDER BY row_count DESC;
+
+-- Verified: 287,191 total shipment staging rows.
+-- Two distinct formatted categories:
+-- delivered = 286,036
+-- legacy:delivered = 1,155 (0.40%)
+-- 286,036 + 1,155 = 287,191 total shipment rows.
+-- 0 NULL or blank shipment statuses.
+-- Legacy:delivered has a corresponding current category.
+
+-- ============================================================
+-- Part 2: Categorical Standardization and Sample Inspection
+-- ============================================================
+
+WITH shipment_status_formatting AS (
+    SELECT
+        shipment_id,
+        shipment_status AS original_shipment_status,
+        LOWER(TRIM(shipment_status)) AS formatted_shipment_status
+    FROM staging.shipments
+),
+
+shipment_status_mapping AS (
+    SELECT *
+    FROM (
+        VALUES
+            ('delivered', 'Delivered')
+        ) AS mapping (status_key, canonical_status_name)
+),
+
+shipment_status_standardization AS (
+    SELECT
+        f.shipment_id,
+        f.original_shipment_status,
+        f.formatted_shipment_status,
+        COALESCE(
+            m.canonical_status_name,
+            f.formatted_shipment_status
+        ) AS standardized_shipment_status
+    FROM shipment_status_formatting AS f
+    LEFT JOIN shipment_status_mapping AS m
+    ON REGEXP_REPLACE(
+        f.formatted_shipment_status, '^legacy:', ''
+    ) = m.status_key
+)
+
+SELECT
+    shipment_id,
+    original_shipment_status,
+    formatted_shipment_status,
+    standardized_shipment_status
+FROM shipment_status_standardization
+WHERE formatted_shipment_status LIKE 'legacy:%'
+ORDER BY shipment_id
+LIMIT 20;
+
+-- Verified: 20/20 sampled legacy rows correctly standardized.
+-- legacy:delivered -> Delivered = 20 rows.
+-- Sample covers the only identified legacy category.
+
+-- ============================================================
+-- Part 3: Full-Table Validation and Reconciliation
+-- ============================================================
+
+WITH shipment_status_formatting AS (
+    SELECT
+        shipment_id,
+        shipment_status AS original_shipment_status,
+        LOWER(TRIM(shipment_status)) AS formatted_shipment_status
+    FROM staging.shipments
+),
+
+shipment_status_mapping AS (
+    SELECT *
+    FROM (
+        VALUES
+            ('delivered', 'Delivered')
+        ) AS mapping (status_key, canonical_status_name)
+),
+
+shipment_status_standardization AS (
+    SELECT
+        f.shipment_id,
+        f.original_shipment_status,
+        f.formatted_shipment_status,
+        COALESCE(
+            m.canonical_status_name,
+            f.formatted_shipment_status
+        ) AS standardized_shipment_status
+    FROM shipment_status_formatting AS f
+    LEFT JOIN shipment_status_mapping AS m
+    ON REGEXP_REPLACE(
+        f.formatted_shipment_status, '^legacy:', ''
+    ) = m.status_key
+)
+
+SELECT
+    COUNT(*) AS total_shipment_rows,
+    standardized_shipment_status AS status
+FROM
+    shipment_status_standardization
+GROUP BY standardized_shipment_status
+ORDER BY total_shipment_rows DESC;
+
+
+-- Verified: Delivered = 286,036 + 1,155 = 287,191 rows.
+-- Distinct formatted categories reduced from 2 to 1.
+-- All 1,155 legacy rows standardized to Delivered.
+-- 0 remaining legacy, NULL, or blank shipment statuses.
+-- Standardized frequencies reconcile to all 287,191
+-- shipment staging rows.
+
+
+
+
+WITH shipment_status_formatting AS (
+    SELECT
+        shipment_id,
+        shipment_status AS original_shipment_status,
+        LOWER(TRIM(shipment_status)) AS formatted_shipment_status
+    FROM staging.shipments
+),
+
+shipment_status_mapping AS (
+    SELECT *
+    FROM (
+        VALUES
+            ('delivered', 'Delivered')
+        ) AS mapping (status_key, canonical_status_name)
+),
+
+shipment_status_standardization AS (
+    SELECT
+        f.shipment_id,
+        f.original_shipment_status,
+        f.formatted_shipment_status,
+        COALESCE(
+            m.canonical_status_name,
+            f.formatted_shipment_status
+        ) AS standardized_shipment_status
+    FROM shipment_status_formatting AS f
+    LEFT JOIN shipment_status_mapping AS m
+    ON REGEXP_REPLACE(
+        f.formatted_shipment_status, '^legacy:', ''
+    ) = m.status_key
+)
+
+SELECT
+    (
+        SELECT COUNT(*)
+        FROM shipment_status_formatting
+    ) AS total_shipment_rows,
+    COUNT(*) AS standardized_shipment_rows,
+    (
+        SELECT COUNT(*) - COUNT(DISTINCT status_key)
+        FROM shipment_status_mapping
+    ) AS duplicate_mapping_key_rows,
+    COUNT(*) FILTER(
+        WHERE standardized_shipment_status LIKE 'legacy:%'
+    ) AS remaining_legacy_rows,
+    COUNT(*) FILTER(
+        WHERE standardized_shipment_status IS NULL
+    ) AS null_shipment_status_rows,
+    COUNT(*) FILTER(
+        WHERE standardized_shipment_status = ''
+    ) AS blank_shipment_status_rows
+FROM shipment_status_standardization;
+
+-- Verified: 287,191 original and standardized shipment rows.
+-- 0 duplicate mapping keys.
+-- 0 remaining legacy, NULL, or blank shipment statuses.
+-- No rows lost or multiplied during standardization.
+-- Row retention: 100%.
+
+SELECT
+    TRIM(shipment_status) AS original_shipment_status,
+    COUNT(*) AS shipment_count
+FROM staging.shipments
+WHERE LOWER(TRIM(shipment_status)) NOT LIKE 'legacy:%'
+GROUP BY TRIM(shipment_status)
+ORDER BY shipment_count DESC;
+
+-- Verified: 286,036 non-legacy shipment rows.
+-- Delivered = 283,050 (98.96%).
+-- DELIVERED = 2,986 (1.04%).
+-- 283,050 + 2,986 = 286,036 non-legacy rows,
+-- exactly matching the Part 1 control total.
+-- Delivered is the dominant capitalization and supports
+-- its selection as the canonical shipment status.
