@@ -606,3 +606,237 @@ ORDER BY row_count DESC;
 -- its selection as the canonical shipment status.
 -- Naming is supported by the observed non-legacy frequency distribution;
 -- original generator shipment-status definitions were not verified.
+
+-- ============================================================
+-- Phase 3 - Task 17: Standardize Categorical Values
+-- Table: staging.order_items
+-- Column: order_item_status
+-- ============================================================
+
+-- ============================================================
+-- Part 1: Formatting Standardization and Category Profiling
+-- ============================================================
+
+SELECT
+    column_name
+FROM information_schema.columns
+WHERE table_schema = 'staging'
+    AND table_name = 'order_items'
+ORDER BY ordinal_position;
+
+-- @block Count Formated Order Item Statuses
+WITH order_item_status_formatting AS (
+    SELECT
+        order_item_id,
+        order_item_status AS original_order_item_status,
+        LOWER(TRIM(order_item_status)) AS formatted_order_item_status
+    FROM staging.order_items
+)
+
+SELECT
+    COUNT(*) AS row_count,
+    formatted_order_item_status
+FROM order_item_status_formatting
+GROUP BY formatted_order_item_status
+ORDER BY row_count DESC;
+
+-- Verified: 874,891 total order-item staging rows.
+-- Six distinct formatted categories:
+-- 3 current and 3 legacy categories.
+-- 871,396 current + 3,495 legacy = 874,891 rows.
+-- Legacy values account for 0.40% of total rows.
+-- 0 NULL or blank order-item statuses.
+-- All three legacy categories have corresponding
+-- current categories.
+
+-- ============================================================
+-- Part 2 — Standardization and sample inspection
+-- ============================================================
+
+-- @block Order Item Status Standardization and sample inspection
+WITH order_item_status_formatting AS (
+    SELECT
+        order_item_id,
+        order_item_status AS original_order_item_status,
+        LOWER(TRIM(order_item_status)) AS formatted_order_item_status
+    FROM staging.order_items
+),
+
+order_item_status_mapping AS (
+    SELECT *
+    FROM(
+        VALUES
+            ('delivered', 'Delivered'),
+            ('completed', 'Completed'),
+            ('cancelled', 'Cancelled')
+    ) mapping(status_key, canonical_status_name)
+),
+
+order_item_status_standardization AS (
+    SELECT
+        f.order_item_id,
+        f.original_order_item_status,
+        f.formatted_order_item_status,
+        COALESCE(
+            m.canonical_status_name,
+            f.formatted_order_item_status
+        ) AS standardized_order_item_status
+    FROM order_item_status_formatting AS f
+    LEFT JOIN order_item_status_mapping AS m
+        ON REGEXP_REPLACE(
+            f.formatted_order_item_status, '^legacy:', ''
+        ) = m.status_key
+)
+
+SELECT
+    order_item_id,
+    original_order_item_status,
+    formatted_order_item_status,
+    standardized_order_item_status
+FROM order_item_status_standardization
+WHERE formatted_order_item_status LIKE 'legacy:%'
+ORDER BY order_item_id
+LIMIT 20;
+
+
+-- Verified: 20/20 sampled legacy rows correctly standardized.
+-- legacy:delivered -> Delivered = 10 rows.
+-- legacy:completed -> Completed = 10 rows.
+-- Sample covers 2 of 3 identified legacy categories.
+-- legacy:cancelled was not represented in the sample.
+
+-- ============================================================
+-- Part 3: Full-Table Validation and Reconciliation
+-- ============================================================
+
+-- @block Order Item Status Full-Table Validation and Reconciliation
+WITH order_item_status_formatting AS (
+    SELECT
+        order_item_id,
+        order_item_status AS original_order_item_status,
+        LOWER(TRIM(order_item_status)) AS formatted_order_item_status
+    FROM staging.order_items
+),
+
+order_item_status_mapping AS (
+    SELECT *
+    FROM(
+        VALUES
+            ('delivered', 'Delivered'),
+            ('completed', 'Completed'),
+            ('cancelled', 'Cancelled')
+    ) mapping(status_key, canonical_status_name)
+),
+
+order_item_status_standardization AS (
+    SELECT
+        f.order_item_id,
+        f.original_order_item_status,
+        f.formatted_order_item_status,
+        COALESCE(
+            m.canonical_status_name,
+            f.formatted_order_item_status
+        ) AS standardized_order_item_status
+    FROM order_item_status_formatting AS f
+    LEFT JOIN order_item_status_mapping AS m
+        ON REGEXP_REPLACE(
+            f.formatted_order_item_status, '^legacy:', ''
+        ) = m.status_key
+)
+
+SELECT
+    COUNT(*) AS row_count,
+    standardized_order_item_status
+FROM order_item_status_standardization
+GROUP BY standardized_order_item_status
+ORDER BY row_count DESC;
+
+-- Verified: Delivered = 466,849 + 1,853 = 468,702 rows.
+-- Completed = 383,220 + 1,544 = 384,764 rows.
+-- Cancelled = 21,327 + 98 = 21,425 rows.
+-- Distinct formatted categories reduced from 6 to 3.
+-- All 3,495 legacy rows accounted for in canonical categories.
+-- 0 remaining legacy, NULL, or blank order-item statuses.
+-- Standardized frequencies reconcile to all 874,891
+-- order-item staging rows.
+
+-- @block Order Item Status Supplementary Integrity Validation
+WITH order_item_status_formatting AS (
+    SELECT
+        order_item_id,
+        order_item_status AS original_order_item_status,
+        LOWER(TRIM(order_item_status)) AS formatted_order_item_status
+    FROM staging.order_items
+),
+
+order_item_status_mapping AS (
+    SELECT *
+    FROM(
+        VALUES
+            ('delivered', 'Delivered'),
+            ('completed', 'Completed'),
+            ('cancelled', 'Cancelled')
+    ) mapping(status_key, canonical_status_name)
+),
+
+order_item_status_standardization AS (
+    SELECT
+        f.order_item_id,
+        f.original_order_item_status,
+        f.formatted_order_item_status,
+        COALESCE(
+            m.canonical_status_name,
+            f.formatted_order_item_status
+        ) AS standardized_order_item_status
+    FROM order_item_status_formatting AS f
+    LEFT JOIN order_item_status_mapping AS m
+        ON REGEXP_REPLACE(
+            f.formatted_order_item_status, '^legacy:', ''
+        ) = m.status_key
+)
+
+SELECT
+    (
+        SELECT COUNT(*)
+        FROM order_item_status_formatting
+    ) AS total_order_item_rows,
+    COUNT(*) AS standardized_order_item_rows,
+    (
+        SELECT COUNT(*) - COUNT(DISTINCT status_key)
+        FROM order_item_status_mapping
+    ) AS duplicate_mapping_key_rows,
+    COUNT(*) FILTER (
+        WHERE standardized_order_item_status LIKE 'legacy:%'
+    ) AS remaining_legacy_rows,
+    COUNT(*) FILTER (
+        WHERE standardized_order_item_status IS NULL
+    ) AS null_order_item_status_rows,
+    COUNT(*) FILTER (
+        WHERE standardized_order_item_status = ''
+    ) AS blank_order_item_status_rows
+FROM order_item_status_standardization
+
+-- Verified: 874,891 original and standardized order-item rows.
+-- 0 duplicate mapping keys.
+-- 0 remaining legacy, NULL, or blank order-item statuses.
+-- No rows lost or multiplied during standardization.
+-- Row retention: 100%.
+
+-- @block Order Item Status Business Mapping Confirmation
+SELECT
+    COUNT(*) AS row_count,
+    TRIM(order_item_status) AS original_order_item_status
+FROM staging.order_items
+WHERE LOWER(TRIM(order_item_status)) NOT LIKE 'legacy:%'
+GROUP BY original_order_item_status
+ORDER BY row_count DESC;
+
+-- Verified: 871,396 non-legacy order-item rows.
+-- Delivered = 461,132; DELIVERED = 5,717.
+-- Completed = 378,628; COMPLETED = 4,592.
+-- Cancelled = 21,065; CANCELLED = 262.
+-- 860,825 canonical + 10,571 uppercase = 871,396 rows,
+-- exactly matching the Part 1 non-legacy control total.
+-- Canonical capitalization accounts for 98.79% of rows.
+-- Naming is supported by the observed non-legacy frequency
+-- distribution; original generator definitions were not verified.
