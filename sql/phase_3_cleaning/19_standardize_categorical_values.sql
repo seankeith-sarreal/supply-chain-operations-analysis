@@ -263,7 +263,7 @@ carrier_name_mapping AS (
             ('hearth delivery', 'Hearth Delivery'),
             ('regional freight', 'Regional Freight'),
             ('roomside logistics', 'Roomside Logistics'),
-            ('artisan home delivery','Artisan Home Delivery')
+            ('artisan home delivery', 'Artisan Home Delivery')
     ) AS mapping(carrier_key, canonical_carrier_name)
 ),
 
@@ -328,7 +328,7 @@ carrier_name_mapping AS (
             ('hearth delivery', 'Hearth Delivery'),
             ('regional freight', 'Regional Freight'),
             ('roomside logistics', 'Roomside Logistics'),
-            ('artisan home delivery','Artisan Home Delivery')
+            ('artisan home delivery', 'Artisan Home Delivery')
     ) AS mapping(carrier_key, canonical_carrier_name)
 ),
 
@@ -458,9 +458,9 @@ shipment_status_standardization AS (
         ) AS standardized_shipment_status
     FROM shipment_status_formatting AS f
     LEFT JOIN shipment_status_mapping AS m
-    ON REGEXP_REPLACE(
-        f.formatted_shipment_status, '^legacy:', ''
-    ) = m.status_key
+        ON REGEXP_REPLACE(
+            f.formatted_shipment_status, '^legacy:', ''
+        ) = m.status_key
 )
 
 SELECT
@@ -595,7 +595,7 @@ SELECT
 FROM staging.shipments
 WHERE LOWER(TRIM(shipment_status)) NOT LIKE 'legacy:%'
 GROUP BY TRIM(shipment_status)
-ORDER BY shipment_count DESC;
+ORDER BY row_count DESC;
 
 -- Verified: 286,036 non-legacy shipment rows.
 -- Delivered = 283,050 (98.96%).
