@@ -200,7 +200,7 @@ carrier_name_mapping AS (
             ('hearth delivery', 'Hearth Delivery'),
             ('regional freight', 'Regional Freight'),
             ('roomside logistics', 'Roomside Logistics'),
-            ('artisan home delivery','Artisan Home Delivery')
+            ('artisan home delivery', 'Artisan Home Delivery')
     ) AS mapping(carrier_key, canonical_carrier_name)
 ),
 
@@ -233,6 +233,8 @@ LIMIT 20;
 -- Verified: 20 sampled legacy rows mapped to the expected carrier names:
 -- FedEx = 6, UPS = 6, USPS = 4, Old Dominion = 2,
 -- XPO = 1, Regional Parcel = 1; 6 + 6 + 4 + 2 + 1 + 1 = 20.
+-- Estes, Hearth Delivery, Regional Freight, Roomside Logistics,
+-- and Artisan Home Delivery were not represented in this sample.
 
 
 -- ============================================================
@@ -411,7 +413,7 @@ WITH shipment_status_formatting AS (
 )
 
 SELECT
-    COUNT (*) AS row_count,
+    COUNT(*) AS row_count,
     formatted_shipment_status
 FROM shipment_status_formatting
 GROUP BY formatted_shipment_status
@@ -423,7 +425,7 @@ ORDER BY row_count DESC;
 -- legacy:delivered = 1,155 (0.40%)
 -- 286,036 + 1,155 = 287,191 total shipment rows.
 -- 0 NULL or blank shipment statuses.
--- Legacy:delivered has a corresponding current category.
+-- legacy:delivered has a corresponding current category.
 
 -- ============================================================
 -- Part 2: Categorical Standardization and Sample Inspection
@@ -442,7 +444,7 @@ shipment_status_mapping AS (
     FROM (
         VALUES
             ('delivered', 'Delivered')
-        ) AS mapping (status_key, canonical_status_name)
+    ) AS mapping(status_key, canonical_status_name)
 ),
 
 shipment_status_standardization AS (
@@ -492,7 +494,7 @@ shipment_status_mapping AS (
     FROM (
         VALUES
             ('delivered', 'Delivered')
-        ) AS mapping (status_key, canonical_status_name)
+    ) AS mapping(status_key, canonical_status_name)
 ),
 
 shipment_status_standardization AS (
@@ -506,18 +508,17 @@ shipment_status_standardization AS (
         ) AS standardized_shipment_status
     FROM shipment_status_formatting AS f
     LEFT JOIN shipment_status_mapping AS m
-    ON REGEXP_REPLACE(
-        f.formatted_shipment_status, '^legacy:', ''
-    ) = m.status_key
+        ON REGEXP_REPLACE(
+            f.formatted_shipment_status, '^legacy:', ''
+        ) = m.status_key
 )
 
 SELECT
-    COUNT(*) AS total_shipment_rows,
-    standardized_shipment_status AS status
-FROM
-    shipment_status_standardization
+    COUNT(*) AS row_count,
+    standardized_shipment_status
+FROM shipment_status_standardization
 GROUP BY standardized_shipment_status
-ORDER BY total_shipment_rows DESC;
+ORDER BY row_count DESC;
 
 
 -- Verified: Delivered = 286,036 + 1,155 = 287,191 rows.
@@ -526,8 +527,7 @@ ORDER BY total_shipment_rows DESC;
 -- 0 remaining legacy, NULL, or blank shipment statuses.
 -- Standardized frequencies reconcile to all 287,191
 -- shipment staging rows.
-
-
+-- Counts describe staging rows, not necessarily unique shipments.
 
 
 WITH shipment_status_formatting AS (
@@ -543,7 +543,7 @@ shipment_status_mapping AS (
     FROM (
         VALUES
             ('delivered', 'Delivered')
-        ) AS mapping (status_key, canonical_status_name)
+    ) AS mapping(status_key, canonical_status_name)
 ),
 
 shipment_status_standardization AS (
@@ -557,9 +557,9 @@ shipment_status_standardization AS (
         ) AS standardized_shipment_status
     FROM shipment_status_formatting AS f
     LEFT JOIN shipment_status_mapping AS m
-    ON REGEXP_REPLACE(
-        f.formatted_shipment_status, '^legacy:', ''
-    ) = m.status_key
+        ON REGEXP_REPLACE(
+            f.formatted_shipment_status, '^legacy:', ''
+        ) = m.status_key
 )
 
 SELECT
@@ -572,13 +572,13 @@ SELECT
         SELECT COUNT(*) - COUNT(DISTINCT status_key)
         FROM shipment_status_mapping
     ) AS duplicate_mapping_key_rows,
-    COUNT(*) FILTER(
+    COUNT(*) FILTER (
         WHERE standardized_shipment_status LIKE 'legacy:%'
     ) AS remaining_legacy_rows,
-    COUNT(*) FILTER(
+    COUNT(*) FILTER (
         WHERE standardized_shipment_status IS NULL
     ) AS null_shipment_status_rows,
-    COUNT(*) FILTER(
+    COUNT(*) FILTER (
         WHERE standardized_shipment_status = ''
     ) AS blank_shipment_status_rows
 FROM shipment_status_standardization;
@@ -591,7 +591,7 @@ FROM shipment_status_standardization;
 
 SELECT
     TRIM(shipment_status) AS original_shipment_status,
-    COUNT(*) AS shipment_count
+    COUNT(*) AS row_count
 FROM staging.shipments
 WHERE LOWER(TRIM(shipment_status)) NOT LIKE 'legacy:%'
 GROUP BY TRIM(shipment_status)
@@ -604,3 +604,5 @@ ORDER BY shipment_count DESC;
 -- exactly matching the Part 1 control total.
 -- Delivered is the dominant capitalization and supports
 -- its selection as the canonical shipment status.
+-- Naming is supported by the observed non-legacy frequency distribution;
+-- original generator shipment-status definitions were not verified.
