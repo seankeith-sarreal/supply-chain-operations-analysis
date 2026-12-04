@@ -664,7 +664,7 @@ WITH order_item_status_formatting AS (
 
 order_item_status_mapping AS (
     SELECT *
-    FROM(
+    FROM (
         VALUES
             ('delivered', 'Delivered'),
             ('completed', 'Completed'),
@@ -720,7 +720,7 @@ WITH order_item_status_formatting AS (
 
 order_item_status_mapping AS (
     SELECT *
-    FROM(
+    FROM (
         VALUES
             ('delivered', 'Delivered'),
             ('completed', 'Completed'),
@@ -771,7 +771,7 @@ WITH order_item_status_formatting AS (
 
 order_item_status_mapping AS (
     SELECT *
-    FROM(
+    FROM (
         VALUES
             ('delivered', 'Delivered'),
             ('completed', 'Completed'),
@@ -1083,5 +1083,258 @@ ORDER BY row_count DESC;
 -- 860,950 canonical + 10,437 uppercase = 871,387 rows,
 -- exactly matching the Part 1 non-legacy control total.
 -- Canonical capitalization accounts for 98.80% of rows.
+-- Naming is supported by the observed non-legacy frequency
+-- distribution; original generator definitions were not verified.
+
+
+-- ============================================================
+-- Phase 3 - Task 17: Standardize Categorical Values
+-- Table: staging.returns
+-- Column: return_reason
+-- ============================================================
+
+-- ============================================================
+-- Part 1: Formatting Standardization and Category Profiling
+-- ============================================================
+
+-- @block Return Reason Formatting Standardization and Category Profiling
+WITH return_reason_formatting AS (
+    SELECT
+        return_id,
+        return_reason AS original_return_reason,
+        LOWER(TRIM(return_reason)) AS formatted_return_reason
+    FROM staging.returns
+)
+
+SELECT
+    COUNT(*) AS row_count,
+    formatted_return_reason
+FROM return_reason_formatting
+GROUP BY formatted_return_reason
+ORDER BY row_count DESC;
+
+-- Verified: 77,716 total return staging rows.
+-- Fourteen distinct formatted return reason categories:
+-- 7 current and 7 legacy categories.
+-- 77,423 current + 293 legacy = 77,716 rows.
+-- Legacy values account for 0.38% of total rows.
+-- 0 NULL or blank return reasons.
+-- All seven legacy categories have corresponding
+-- current categories.
+
+-- ============================================================
+-- Part 2 — Standardization and sample inspection
+-- ============================================================
+
+-- @block Return Reason Standardization and Sample Inspection
+WITH return_reason_formatting AS (
+    SELECT
+        return_id,
+        return_reason AS original_return_reason,
+        LOWER(TRIM(return_reason)) AS formatted_return_reason
+    FROM staging.returns
+),
+
+return_reason_mapping AS (
+    SELECT *
+    FROM (
+        VALUES
+            ('changed mind', 'Changed Mind'),
+            ('damaged', 'Damaged'),
+            ('defective', 'Defective'),
+            ('not as expected', 'Not as Expected'),
+            ('wrong item', 'Wrong Item'),
+            ('fit/size', 'Fit/Size'),
+            ('other', 'Other')
+    ) AS mapping(reason_key, canonical_reason_name)
+),
+
+return_reason_standardization AS (
+    SELECT
+        f.return_id,
+        f.original_return_reason,
+        f.formatted_return_reason,
+        COALESCE(
+            m.canonical_reason_name,
+            f.formatted_return_reason
+        ) AS standardized_return_reason
+    FROM return_reason_formatting AS f
+    LEFT JOIN return_reason_mapping AS m
+        ON REGEXP_REPLACE(
+            f.formatted_return_reason, '^legacy:', ''
+        ) = m.reason_key
+)
+
+SELECT
+    return_id,
+    original_return_reason,
+    formatted_return_reason,
+    standardized_return_reason
+FROM return_reason_standardization
+WHERE formatted_return_reason LIKE 'legacy:%'
+ORDER BY return_id
+LIMIT 20;
+
+-- Verified: 20/20 sampled legacy rows correctly standardized.
+-- legacy:changed mind -> Changed Mind = 7 rows.
+-- legacy:damaged -> Damaged = 9 rows.
+-- legacy:defective -> Defective = 1 row.
+-- legacy:wrong item -> Wrong Item = 2 rows.
+-- legacy:not as expected -> Not as Expected = 1 row.
+-- Sample covers 5 of 7 identified legacy categories.
+-- Fit/Size and Other were not represented in the sample.
+
+-- ============================================================
+-- Part 3: Full-Table Validation and Reconciliation
+-- ============================================================
+
+
+-- @block Return Reason Validation and Reconciliation
+WITH return_reason_formatting AS (
+    SELECT
+        return_id,
+        return_reason AS original_return_reason,
+        LOWER(TRIM(return_reason)) AS formatted_return_reason
+    FROM staging.returns
+),
+
+return_reason_mapping AS (
+    SELECT *
+    FROM (
+        VALUES
+            ('changed mind', 'Changed Mind'),
+            ('damaged', 'Damaged'),
+            ('defective', 'Defective'),
+            ('not as expected', 'Not as Expected'),
+            ('wrong item', 'Wrong Item'),
+            ('fit/size', 'Fit/Size'),
+            ('other', 'Other')
+    ) AS mapping(reason_key, canonical_reason_name)
+),
+
+return_reason_standardization AS (
+    SELECT
+        f.return_id,
+        f.original_return_reason,
+        f.formatted_return_reason,
+        COALESCE(
+            m.canonical_reason_name,
+            f.formatted_return_reason
+        ) AS standardized_return_reason
+    FROM return_reason_formatting AS f
+    LEFT JOIN return_reason_mapping AS m
+        ON REGEXP_REPLACE(
+            f.formatted_return_reason, '^legacy:', ''
+        ) = m.reason_key
+)
+
+SELECT
+    COUNT(*) AS row_count,
+    standardized_return_reason
+FROM return_reason_standardization
+GROUP BY standardized_return_reason
+ORDER BY row_count DESC;
+
+-- Verified: Changed Mind = 21,915 + 81 = 21,996 rows.
+-- Damaged = 18,465 + 80 = 18,545 rows.
+-- Defective = 13,031 + 45 = 13,076 rows.
+-- Not as Expected = 10,034 + 39 = 10,073 rows.
+-- Wrong Item = 5,808 + 18 = 5,826 rows.
+-- Fit/Size = 5,225 + 20 = 5,245 rows.
+-- Other = 2,945 + 10 = 2,955 rows.
+-- Distinct formatted categories reduced from 14 to 7.
+-- All 293 legacy rows accounted for in canonical categories.
+-- 0 remaining legacy, NULL, or blank return reasons.
+-- Standardized frequencies reconcile to all 77,716
+-- return staging rows.
+
+-- @block Return Reason Supplementary Integrity Validation
+WITH return_reason_formatting AS (
+    SELECT
+        return_id,
+        return_reason AS original_return_reason,
+        LOWER(TRIM(return_reason)) AS formatted_return_reason
+    FROM staging.returns
+),
+
+return_reason_mapping AS (
+    SELECT *
+    FROM (
+        VALUES
+            ('changed mind', 'Changed Mind'),
+            ('damaged', 'Damaged'),
+            ('defective', 'Defective'),
+            ('not as expected', 'Not as Expected'),
+            ('wrong item', 'Wrong Item'),
+            ('fit/size', 'Fit/Size'),
+            ('other', 'Other')
+    ) AS mapping(reason_key, canonical_reason_name)
+),
+
+return_reason_standardization AS (
+    SELECT
+        f.return_id,
+        f.original_return_reason,
+        f.formatted_return_reason,
+        COALESCE(
+            m.canonical_reason_name,
+            f.formatted_return_reason
+        ) AS standardized_return_reason
+    FROM return_reason_formatting AS f
+    LEFT JOIN return_reason_mapping AS m
+        ON REGEXP_REPLACE(
+            f.formatted_return_reason, '^legacy:', ''
+        ) = m.reason_key
+)
+
+SELECT
+    (
+        SELECT COUNT(*)
+        FROM return_reason_formatting
+    ) AS total_return_rows,
+    COUNT(*) AS standardized_return_rows,
+    (
+        SELECT COUNT(*) - COUNT(DISTINCT reason_key)
+        FROM return_reason_mapping
+    ) AS duplicate_mapping_key_rows,
+    COUNT(*) FILTER(
+        WHERE standardized_return_reason LIKE 'legacy:%'
+    ) AS remaining_legacy_rows,
+    COUNT(*) FILTER(
+        WHERE standardized_return_reason IS NULL
+    ) AS null_return_reason_rows,
+    COUNT(*) FILTER(
+        WHERE standardized_return_reason = ''
+    ) AS blank_return_reason_rows
+FROM return_reason_standardization;
+
+-- Verified: 77,716 original and standardized return rows.
+-- 0 duplicate mapping keys.
+-- 0 remaining legacy, NULL, or blank return reasons.
+-- No rows lost or multiplied during standardization.
+-- Row retention: 100%.
+
+-- @block Return Reason Business Mapping Confirmation
+
+SELECT
+    TRIM(return_reason) AS original_return_reason,
+    COUNT(*) AS row_count
+FROM staging.returns
+WHERE LOWER(TRIM(return_reason)) NOT LIKE 'legacy:%'
+GROUP BY original_return_reason
+ORDER BY row_count DESC;
+
+
+-- Verified: 77,423 non-legacy return reason rows.
+-- Changed Mind = 21,712; CHANGED MIND = 203.
+-- Damaged = 18,290; DAMAGED = 175.
+-- Defective = 12,894; DEFECTIVE = 137.
+-- Not as Expected = 9,938; NOT AS EXPECTED = 96.
+-- Wrong Item = 5,755; WRONG ITEM = 53.
+-- Fit/Size = 5,168; FIT/SIZE = 57.
+-- Other = 2,916; OTHER = 29.
+-- 76,673 canonical + 750 uppercase = 77,423 rows,
+-- exactly matching the Part 1 non-legacy control total.
+-- Canonical capitalization accounts for 99.03% of rows.
 -- Naming is supported by the observed non-legacy frequency
 -- distribution; original generator definitions were not verified.
